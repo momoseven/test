@@ -56,17 +56,17 @@ export default function Contact() {
         <form onSubmit={submit} className="rounded-3xl border border-[#E8E8E0] bg-white p-7 space-y-5">
           <div>
             <Label htmlFor="c-name">Nom</Label>
-            <Input id="c-name" data-testid="contact-name" required className="mt-2 rounded-xl"
+            <Input id="c-name" data-testid="contact-name" name="name" placeholder="Votre nom" required className="mt-2 rounded-xl"
               value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </div>
           <div>
             <Label htmlFor="c-email">Email</Label>
-            <Input id="c-email" type="email" data-testid="contact-email" required className="mt-2 rounded-xl"
+            <Input id="c-email" type="email" data-testid="contact-email" name="email" placeholder="vous@email.com" required className="mt-2 rounded-xl"
               value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           </div>
           <div>
             <Label htmlFor="c-message">Message</Label>
-            <Textarea id="c-message" data-testid="contact-message" required className="mt-2 rounded-xl min-h-[140px]"
+            <Textarea id="c-message" data-testid="contact-message" name="message" placeholder="Votre message…" required className="mt-2 rounded-xl min-h-[140px]"
               value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} />
           </div>
           <Button
