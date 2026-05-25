@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -9,15 +9,16 @@ from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 from typing import List, Optional
 import uuid
-from datetime import datetime, timezone, date
+from datetime import datetime, timezone, date, timedelta
 
+import bcrypt
+import jwt
 import resend
-
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
+# MongoDB
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
@@ -25,15 +26,19 @@ db = client[os.environ['DB_NAME']]
 # Resend
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "onboarding@resend.dev")
-NUTRITIONIST_EMAIL = os.environ.get("NUTRITIONIST_EMAIL", "onboarding@resend.dev")
 if RESEND_API_KEY:
     resend.api_key = RESEND_API_KEY
+
+# JWT
+JWT_SECRET = os.environ.get("JWT_SECRET", "change-me")
+JWT_ALGORITHM = "HS256"
+JWT_EXPIRY_DAYS = 7
 
 app = FastAPI(title="Cabinet Aurélie Moreau — Nutrition")
 api_router = APIRouter(prefix="/api")
 
 
-# ---------- Models ----------
+# ------------------- Domain constants -------------------
 SERVICES = {
     "premiere": {"label": "Première consultation", "duration": "60 min", "price": "75 €"},
     "suivi": {"label": "Consultation de suivi", "duration": "30 min", "price": "45 €"},
@@ -41,15 +46,22 @@ SERVICES = {
     "sport": {"label": "Nutrition sportive", "duration": "60 min", "price": "85 €"},
 }
 
-TIME_SLOTS = ["09:00", "10:00", "11:00", "14:00", "15:00", "16:00", "17:00"]
+DEFAULT_SETTINGS = {
+    "id": "schedule",
+    # 0=Mon ... 6=Sun
+    "open_days": [0, 1, 2, 3, 4],
+    "time_slots": ["09:00", "10:00", "11:00", "14:00", "15:00", "16:00", "17:00"],
+    "holidays": [],  # list of ISO date strings YYYY-MM-DD
+}
 
 
+# ------------------- Models -------------------
 class AppointmentCreate(BaseModel):
     full_name: str
     email: EmailStr
     phone: str
     service: str
-    appointment_date: str  # ISO date YYYY-MM-DD
+    appointment_date: str
     time_slot: str
     message: Optional[str] = ""
 
@@ -65,9 +77,13 @@ class Appointment(BaseModel):
     appointment_date: str
     time_slot: str
     message: Optional[str] = ""
-    status: str = "pending"
+    status: str = "confirmed"  # confirmed | cancelled | done
     email_sent: bool = False
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+
+class AppointmentUpdate(BaseModel):
+    status: str  # confirmed | cancelled | done
 
 
 class Article(BaseModel):
@@ -83,7 +99,109 @@ class Article(BaseModel):
     published_at: str
 
 
-# ---------- Seed articles ----------
+class Testimonial(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    author: str
+    role: Optional[str] = ""
+    content: str
+    rating: int = 5
+    published: bool = True
+    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+
+class TestimonialInput(BaseModel):
+    author: str
+    role: Optional[str] = ""
+    content: str
+    rating: int = 5
+    published: bool = True
+
+
+class ScheduleSettings(BaseModel):
+    open_days: List[int]
+    time_slots: List[str]
+    holidays: List[str]
+
+
+class ContactMessage(BaseModel):
+    name: str
+    email: EmailStr
+    message: str
+
+
+class NewsletterSubscribe(BaseModel):
+    email: EmailStr
+
+
+# ---------- Auth models ----------
+class AdminSetupInput(BaseModel):
+    email: EmailStr
+    password: str
+    name: Optional[str] = "Admin"
+
+
+class LoginInput(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class AdminPublic(BaseModel):
+    id: str
+    email: EmailStr
+    name: str
+    role: str = "admin"
+
+
+# ------------------- Helpers -------------------
+def hash_password(pw: str) -> str:
+    return bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
+
+
+def verify_password(pw: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(pw.encode(), hashed.encode())
+    except Exception:
+        return False
+
+
+def create_access_token(user_id: str, email: str) -> str:
+    payload = {
+        "sub": user_id,
+        "email": email,
+        "exp": datetime.now(timezone.utc) + timedelta(days=JWT_EXPIRY_DAYS),
+        "type": "access",
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+async def get_current_admin(request: Request) -> dict:
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Non authentifié")
+    token = auth_header[7:]
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Session expirée")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Token invalide")
+
+    user = await db.admins.find_one({"id": payload["sub"]}, {"_id": 0, "password_hash": 0})
+    if not user:
+        raise HTTPException(status_code=401, detail="Compte introuvable")
+    return user
+
+
+async def get_schedule() -> dict:
+    doc = await db.settings.find_one({"id": "schedule"}, {"_id": 0})
+    if not doc:
+        await db.settings.insert_one(DEFAULT_SETTINGS)
+        return dict(DEFAULT_SETTINGS)
+    return doc
+
+
+# ------------------- Seed -------------------
 SEED_ARTICLES: List[dict] = [
     {
         "id": str(uuid.uuid4()),
@@ -131,70 +249,123 @@ SEED_ARTICLES: List[dict] = [
     },
 ]
 
+SEED_TESTIMONIALS: List[dict] = [
+    {
+        "id": str(uuid.uuid4()),
+        "author": "Camille R.",
+        "role": "Maman de deux enfants",
+        "content": "Après des années de régimes ratés, Aurélie m'a aidée à réconcilier plaisir et équilibre. Je n'ai plus jamais ouvert un livre de calories. Trois kilos perdus en six mois, et surtout une paix retrouvée à table.",
+        "rating": 5,
+        "published": True,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    },
+    {
+        "id": str(uuid.uuid4()),
+        "author": "Mathieu L.",
+        "role": "Coureur amateur",
+        "content": "J'avais besoin d'ajuster mon alimentation pour préparer un marathon. Plan sur mesure, écoute attentive, conseils concrets. Aurélie est une vraie partenaire de performance.",
+        "rating": 5,
+        "published": True,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    },
+    {
+        "id": str(uuid.uuid4()),
+        "author": "Sophie M.",
+        "role": "Patiente depuis 2023",
+        "content": "Bienveillance, écoute, expertise. Le cabinet est chaleureux, la consultation toujours adaptée à mon humeur du jour. Je recommande à tous ceux qui veulent enfin avancer sans pression.",
+        "rating": 5,
+        "published": True,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    },
+    {
+        "id": str(uuid.uuid4()),
+        "author": "Yann B.",
+        "role": "Cadre, 42 ans",
+        "content": "Je suis arrivé sceptique, j'en suis ressorti convaincu. La méthode d'Aurélie est tout sauf un régime : c'est une rééducation alimentaire, douce, intelligente, qui s'inscrit dans le temps long.",
+        "rating": 5,
+        "published": True,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    },
+    {
+        "id": str(uuid.uuid4()),
+        "author": "Élise D.",
+        "role": "Étudiante en médecine",
+        "content": "Suivi en visio pendant six mois, parfaitement organisé. Aurélie m'a accompagnée à travers ma grossesse avec des conseils précis, rassurants et toujours basés sur la science.",
+        "rating": 5,
+        "published": True,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    },
+]
 
-async def seed_articles():
-    count = await db.articles.count_documents({})
-    if count == 0:
+
+async def seed_data():
+    if await db.articles.count_documents({}) == 0:
         await db.articles.insert_many([dict(a) for a in SEED_ARTICLES])
-        logging.info(f"Seeded {len(SEED_ARTICLES)} articles")
+        logging.info("Seeded articles")
+    if await db.testimonials.count_documents({}) == 0:
+        await db.testimonials.insert_many([dict(t) for t in SEED_TESTIMONIALS])
+        logging.info("Seeded testimonials")
+    await db.settings.update_one(
+        {"id": "schedule"},
+        {"$setOnInsert": DEFAULT_SETTINGS},
+        upsert=True,
+    )
+    await db.admins.create_index("email", unique=True)
 
 
-# ---------- Email ----------
+# ------------------- Email -------------------
 def build_confirmation_email(appointment: Appointment) -> str:
     service_info = SERVICES.get(appointment.service, {})
     return f"""
     <!doctype html>
-    <html>
-      <body style="margin:0;padding:0;background:#FDFDF9;font-family:Arial,sans-serif;color:#2B332C;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FDFDF9;padding:40px 0;">
-          <tr><td align="center">
-            <table role="presentation" width="560" cellpadding="0" cellspacing="0"
-              style="background:#FFFFFF;border:1px solid #E8E8E0;border-radius:18px;overflow:hidden;">
-              <tr>
-                <td style="background:#C66545;padding:32px 40px;color:#FFFFFF;">
-                  <p style="margin:0;font-size:13px;letter-spacing:2px;text-transform:uppercase;opacity:0.85;">Cabinet Aurélie Moreau</p>
-                  <h1 style="margin:8px 0 0;font-family:Georgia,serif;font-weight:400;font-size:28px;">Votre rendez-vous est confirmé</h1>
-                </td>
-              </tr>
-              <tr>
-                <td style="padding:32px 40px;">
-                  <p style="margin:0 0 16px;font-size:16px;">Bonjour {appointment.full_name},</p>
-                  <p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#5C665D;">
-                    Je vous remercie pour votre confiance. Votre rendez-vous a bien été enregistré. Voici les détails&nbsp;:
-                  </p>
-                  <table cellpadding="0" cellspacing="0" width="100%"
-                    style="background:#F5F5ED;border-radius:14px;padding:20px;">
-                    <tr><td style="padding:6px 12px;color:#5C665D;font-size:13px;">Prestation</td>
-                        <td style="padding:6px 12px;font-size:15px;"><strong>{appointment.service_label}</strong></td></tr>
-                    <tr><td style="padding:6px 12px;color:#5C665D;font-size:13px;">Date</td>
-                        <td style="padding:6px 12px;font-size:15px;"><strong>{appointment.appointment_date}</strong></td></tr>
-                    <tr><td style="padding:6px 12px;color:#5C665D;font-size:13px;">Heure</td>
-                        <td style="padding:6px 12px;font-size:15px;"><strong>{appointment.time_slot}</strong></td></tr>
-                    <tr><td style="padding:6px 12px;color:#5C665D;font-size:13px;">Durée</td>
-                        <td style="padding:6px 12px;font-size:15px;">{service_info.get('duration','—')}</td></tr>
-                  </table>
-                  <p style="margin:24px 0 0;font-size:14px;line-height:1.6;color:#5C665D;">
-                    Si vous devez décaler ou annuler, merci de me prévenir au moins 24h à l'avance.
-                    À très vite,<br/><em>Aurélie Moreau, diététicienne-nutritionniste</em>
-                  </p>
-                </td>
-              </tr>
-              <tr>
-                <td style="background:#F5F5ED;padding:18px 40px;color:#7C8B74;font-size:12px;">
-                  12 rue des Tilleuls, 75011 Paris &nbsp;·&nbsp; contact@aurelienutrition.fr
-                </td>
-              </tr>
-            </table>
-          </td></tr>
-        </table>
-      </body>
-    </html>
+    <html><body style="margin:0;padding:0;background:#FDFDF9;font-family:Arial,sans-serif;color:#2B332C;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FDFDF9;padding:40px 0;">
+        <tr><td align="center">
+          <table role="presentation" width="560" cellpadding="0" cellspacing="0"
+            style="background:#FFFFFF;border:1px solid #E8E8E0;border-radius:18px;overflow:hidden;">
+            <tr>
+              <td style="background:#C66545;padding:32px 40px;color:#FFFFFF;">
+                <p style="margin:0;font-size:13px;letter-spacing:2px;text-transform:uppercase;opacity:0.85;">Cabinet Aurélie Moreau</p>
+                <h1 style="margin:8px 0 0;font-family:Georgia,serif;font-weight:400;font-size:28px;">Votre rendez-vous est confirmé</h1>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:32px 40px;">
+                <p style="margin:0 0 16px;font-size:16px;">Bonjour {appointment.full_name},</p>
+                <p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#5C665D;">
+                  Je vous remercie pour votre confiance. Votre rendez-vous a bien été enregistré. Voici les détails :
+                </p>
+                <table cellpadding="0" cellspacing="0" width="100%"
+                  style="background:#F5F5ED;border-radius:14px;padding:20px;">
+                  <tr><td style="padding:6px 12px;color:#5C665D;font-size:13px;">Prestation</td>
+                      <td style="padding:6px 12px;font-size:15px;"><strong>{appointment.service_label}</strong></td></tr>
+                  <tr><td style="padding:6px 12px;color:#5C665D;font-size:13px;">Date</td>
+                      <td style="padding:6px 12px;font-size:15px;"><strong>{appointment.appointment_date}</strong></td></tr>
+                  <tr><td style="padding:6px 12px;color:#5C665D;font-size:13px;">Heure</td>
+                      <td style="padding:6px 12px;font-size:15px;"><strong>{appointment.time_slot}</strong></td></tr>
+                  <tr><td style="padding:6px 12px;color:#5C665D;font-size:13px;">Durée</td>
+                      <td style="padding:6px 12px;font-size:15px;">{service_info.get('duration','—')}</td></tr>
+                </table>
+                <p style="margin:24px 0 0;font-size:14px;line-height:1.6;color:#5C665D;">
+                  Si vous devez décaler ou annuler, merci de me prévenir au moins 24h à l'avance.
+                  À très vite,<br/><em>Aurélie Moreau, diététicienne-nutritionniste</em>
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td style="background:#F5F5ED;padding:18px 40px;color:#7C8B74;font-size:12px;">
+                12 rue des Tilleuls, 75011 Paris · contact@aurelienutrition.fr
+              </td>
+            </tr>
+          </table>
+        </td></tr>
+      </table>
+    </body></html>
     """
 
 
 async def send_confirmation_email(appointment: Appointment) -> bool:
     if not RESEND_API_KEY:
-        logging.warning("RESEND_API_KEY not set — skipping email")
         return False
     params = {
         "from": f"Aurélie Moreau <{SENDER_EMAIL}>",
@@ -203,15 +374,14 @@ async def send_confirmation_email(appointment: Appointment) -> bool:
         "html": build_confirmation_email(appointment),
     }
     try:
-        email = await asyncio.to_thread(resend.Emails.send, params)
-        logging.info(f"Email sent: {email}")
+        await asyncio.to_thread(resend.Emails.send, params)
         return True
     except Exception as e:
         logging.error(f"Email send failed: {e}")
         return False
 
 
-# ---------- Routes ----------
+# ------------------- Public routes -------------------
 @api_router.get("/")
 async def root():
     return {"message": "Cabinet Aurélie Moreau — API"}
@@ -236,32 +406,38 @@ async def get_article(slug: str):
     return doc
 
 
+@api_router.get("/testimonials", response_model=List[Testimonial])
+async def list_testimonials_public():
+    docs = await db.testimonials.find({"published": True}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return docs
+
+
 @api_router.get("/booking/availability")
 async def get_availability(date_iso: str):
-    """Return available time slots for a given date (YYYY-MM-DD)."""
     try:
         d = datetime.strptime(date_iso, "%Y-%m-%d").date()
     except ValueError:
         raise HTTPException(status_code=400, detail="Format de date invalide")
 
-    # Weekends (Sat=5, Sun=6) closed
-    if d.weekday() >= 5:
-        return {"date": date_iso, "available": [], "closed": True}
+    schedule = await get_schedule()
+    if d.weekday() not in schedule["open_days"] or date_iso in schedule["holidays"]:
+        return {"date": date_iso, "available": [], "booked": [], "closed": True}
 
     booked_docs = await db.appointments.find(
         {"appointment_date": date_iso, "status": {"$ne": "cancelled"}},
         {"_id": 0, "time_slot": 1},
     ).to_list(100)
     booked = {b["time_slot"] for b in booked_docs}
-    available = [s for s in TIME_SLOTS if s not in booked]
-    return {"date": date_iso, "available": available, "booked": list(booked), "closed": False}
+    available = [s for s in schedule["time_slots"] if s not in booked]
+    return {"date": date_iso, "available": available, "booked": list(booked), "closed": False, "all_slots": schedule["time_slots"]}
 
 
 @api_router.post("/appointments", response_model=Appointment)
 async def create_appointment(payload: AppointmentCreate):
     if payload.service not in SERVICES:
         raise HTTPException(status_code=400, detail="Prestation invalide")
-    if payload.time_slot not in TIME_SLOTS:
+    schedule = await get_schedule()
+    if payload.time_slot not in schedule["time_slots"]:
         raise HTTPException(status_code=400, detail="Créneau invalide")
     try:
         d = datetime.strptime(payload.appointment_date, "%Y-%m-%d").date()
@@ -269,8 +445,8 @@ async def create_appointment(payload: AppointmentCreate):
         raise HTTPException(status_code=400, detail="Date invalide")
     if d < date.today():
         raise HTTPException(status_code=400, detail="La date doit être future")
-    if d.weekday() >= 5:
-        raise HTTPException(status_code=400, detail="Le cabinet est fermé le week-end")
+    if d.weekday() not in schedule["open_days"] or payload.appointment_date in schedule["holidays"]:
+        raise HTTPException(status_code=400, detail="Le cabinet est fermé ce jour")
 
     existing = await db.appointments.find_one({
         "appointment_date": payload.appointment_date,
@@ -291,24 +467,9 @@ async def create_appointment(payload: AppointmentCreate):
         message=(payload.message or "").strip(),
         status="confirmed",
     )
-    # send email then persist with email_sent flag
-    sent = await send_confirmation_email(appt)
-    appt.email_sent = sent
+    appt.email_sent = await send_confirmation_email(appt)
     await db.appointments.insert_one(appt.model_dump())
     return appt
-
-
-@api_router.get("/appointments", response_model=List[Appointment])
-async def list_appointments():
-    docs = await db.appointments.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
-    return docs
-
-
-# Contact form
-class ContactMessage(BaseModel):
-    name: str
-    email: EmailStr
-    message: str
 
 
 @api_router.post("/contact")
@@ -324,7 +485,186 @@ async def post_contact(payload: ContactMessage):
     return {"status": "ok"}
 
 
-# Mount
+@api_router.post("/newsletter/subscribe")
+async def newsletter_subscribe(payload: NewsletterSubscribe):
+    existing = await db.newsletter_subscribers.find_one({"email": payload.email})
+    if existing:
+        return {"status": "already_subscribed"}
+    await db.newsletter_subscribers.insert_one({
+        "id": str(uuid.uuid4()),
+        "email": payload.email,
+        "subscribed_at": datetime.now(timezone.utc).isoformat(),
+    })
+    return {"status": "ok"}
+
+
+# ------------------- Auth -------------------
+@api_router.get("/admin/setup-status")
+async def admin_setup_status():
+    count = await db.admins.count_documents({})
+    return {"setup_done": count > 0}
+
+
+@api_router.post("/admin/setup")
+async def admin_setup(payload: AdminSetupInput):
+    if await db.admins.count_documents({}) > 0:
+        raise HTTPException(status_code=403, detail="Un administrateur existe déjà")
+    if len(payload.password) < 8:
+        raise HTTPException(status_code=400, detail="Mot de passe : 8 caractères minimum")
+    admin = {
+        "id": str(uuid.uuid4()),
+        "email": payload.email.lower(),
+        "name": payload.name or "Admin",
+        "role": "admin",
+        "password_hash": hash_password(payload.password),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.admins.insert_one(admin)
+    token = create_access_token(admin["id"], admin["email"])
+    return {"token": token, "admin": {"id": admin["id"], "email": admin["email"], "name": admin["name"], "role": "admin"}}
+
+
+@api_router.post("/auth/login")
+async def auth_login(payload: LoginInput):
+    user = await db.admins.find_one({"email": payload.email.lower()})
+    if not user or not verify_password(payload.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Identifiants incorrects")
+    token = create_access_token(user["id"], user["email"])
+    return {"token": token, "admin": {"id": user["id"], "email": user["email"], "name": user.get("name", "Admin"), "role": "admin"}}
+
+
+@api_router.get("/auth/me")
+async def auth_me(current=Depends(get_current_admin)):
+    return {"id": current["id"], "email": current["email"], "name": current.get("name", "Admin"), "role": "admin"}
+
+
+# ------------------- Admin routes -------------------
+@api_router.get("/admin/appointments", response_model=List[Appointment])
+async def admin_list_appointments(current=Depends(get_current_admin)):
+    docs = await db.appointments.find({}, {"_id": 0}).sort("appointment_date", -1).to_list(1000)
+    return docs
+
+
+@api_router.patch("/admin/appointments/{appointment_id}", response_model=Appointment)
+async def admin_update_appointment(appointment_id: str, payload: AppointmentUpdate, current=Depends(get_current_admin)):
+    if payload.status not in {"confirmed", "cancelled", "done"}:
+        raise HTTPException(status_code=400, detail="Statut invalide")
+    result = await db.appointments.find_one_and_update(
+        {"id": appointment_id},
+        {"$set": {"status": payload.status}},
+        return_document=True,
+        projection={"_id": 0},
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="RDV introuvable")
+    return result
+
+
+@api_router.delete("/admin/appointments/{appointment_id}")
+async def admin_delete_appointment(appointment_id: str, current=Depends(get_current_admin)):
+    res = await db.appointments.delete_one({"id": appointment_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="RDV introuvable")
+    return {"status": "deleted"}
+
+
+# Testimonials admin
+@api_router.get("/admin/testimonials", response_model=List[Testimonial])
+async def admin_list_testimonials(current=Depends(get_current_admin)):
+    docs = await db.testimonials.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return docs
+
+
+@api_router.post("/admin/testimonials", response_model=Testimonial)
+async def admin_create_testimonial(payload: TestimonialInput, current=Depends(get_current_admin)):
+    t = Testimonial(**payload.model_dump())
+    await db.testimonials.insert_one(t.model_dump())
+    return t
+
+
+@api_router.patch("/admin/testimonials/{tid}", response_model=Testimonial)
+async def admin_update_testimonial(tid: str, payload: TestimonialInput, current=Depends(get_current_admin)):
+    result = await db.testimonials.find_one_and_update(
+        {"id": tid},
+        {"$set": payload.model_dump()},
+        return_document=True,
+        projection={"_id": 0},
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Témoignage introuvable")
+    return result
+
+
+@api_router.delete("/admin/testimonials/{tid}")
+async def admin_delete_testimonial(tid: str, current=Depends(get_current_admin)):
+    res = await db.testimonials.delete_one({"id": tid})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Témoignage introuvable")
+    return {"status": "deleted"}
+
+
+# Schedule admin
+@api_router.get("/admin/schedule")
+async def admin_get_schedule(current=Depends(get_current_admin)):
+    return await get_schedule()
+
+
+@api_router.put("/admin/schedule")
+async def admin_update_schedule(payload: ScheduleSettings, current=Depends(get_current_admin)):
+    # Basic validation
+    for d in payload.open_days:
+        if d < 0 or d > 6:
+            raise HTTPException(status_code=400, detail="Jour invalide (0=Lun ... 6=Dim)")
+    for s in payload.time_slots:
+        try:
+            datetime.strptime(s, "%H:%M")
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Créneau invalide : {s}")
+    for h in payload.holidays:
+        try:
+            datetime.strptime(h, "%Y-%m-%d")
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Date fériée invalide : {h}")
+
+    data = payload.model_dump()
+    data["id"] = "schedule"
+    await db.settings.update_one({"id": "schedule"}, {"$set": data}, upsert=True)
+    return data
+
+
+# Newsletter admin
+@api_router.get("/admin/newsletter")
+async def admin_list_subscribers(current=Depends(get_current_admin)):
+    docs = await db.newsletter_subscribers.find({}, {"_id": 0}).sort("subscribed_at", -1).to_list(5000)
+    return docs
+
+
+@api_router.delete("/admin/newsletter/{sid}")
+async def admin_delete_subscriber(sid: str, current=Depends(get_current_admin)):
+    res = await db.newsletter_subscribers.delete_one({"id": sid})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Abonné introuvable")
+    return {"status": "deleted"}
+
+
+# Stats
+@api_router.get("/admin/stats")
+async def admin_stats(current=Depends(get_current_admin)):
+    today_iso = date.today().isoformat()
+    return {
+        "appointments_total": await db.appointments.count_documents({}),
+        "appointments_upcoming": await db.appointments.count_documents({
+            "appointment_date": {"$gte": today_iso},
+            "status": {"$ne": "cancelled"},
+        }),
+        "appointments_done": await db.appointments.count_documents({"status": "done"}),
+        "testimonials": await db.testimonials.count_documents({}),
+        "subscribers": await db.newsletter_subscribers.count_documents({}),
+        "messages": await db.contact_messages.count_documents({}),
+    }
+
+
+# ------------------- Mount -------------------
 app.include_router(api_router)
 
 app.add_middleware(
@@ -344,7 +684,7 @@ logger = logging.getLogger(__name__)
 
 @app.on_event("startup")
 async def on_startup():
-    await seed_articles()
+    await seed_data()
 
 
 @app.on_event("shutdown")

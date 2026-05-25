@@ -1,9 +1,24 @@
 import { Link } from "react-router-dom";
 import { Instagram, Mail, MapPin, Phone } from "lucide-react";
+import NewsletterForm from "@/components/NewsletterForm";
 
 export default function Footer() {
   return (
     <footer data-testid="site-footer" className="mt-24 bg-[#2B332C] text-[#E8E8E0]">
+      {/* Newsletter band */}
+      <div className="px-6 md:px-12 lg:px-24 py-14 border-b border-white/5 grid lg:grid-cols-2 gap-8 items-center">
+        <div>
+          <p className="text-[11px] tracking-[0.22em] uppercase text-[#7C8B74]">Newsletter</p>
+          <h3 className="mt-3 font-serif text-3xl md:text-4xl text-[#FDFDF9]">Une lettre mensuelle, jamais plus.</h3>
+          <p className="mt-3 text-[#E8E8E0]/70 max-w-md text-sm leading-relaxed">
+            Recettes de saison, conseils nutrition et nouvelles du cabinet. Désabonnement en un clic.
+          </p>
+        </div>
+        <div className="flex justify-start lg:justify-end">
+          <NewsletterForm />
+        </div>
+      </div>
+
       <div className="px-6 md:px-12 lg:px-24 py-16 grid md:grid-cols-4 gap-10">
         <div className="md:col-span-2">
           <p className="font-serif text-3xl text-[#FDFDF9]">Aurélie Moreau</p>

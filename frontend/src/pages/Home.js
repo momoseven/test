@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { ArrowRight, Leaf, HeartHandshake, Sparkles, CalendarDays } from "lucide-react";
 import { api } from "@/lib/api";
+import Testimonials from "@/components/Testimonials";
 
 const HERO_IMG = "https://images.pexels.com/photos/5337519/pexels-photo-5337519.jpeg";
 const PORTRAIT = "https://images.pexels.com/photos/37722825/pexels-photo-37722825.jpeg";
@@ -144,6 +145,9 @@ export default function Home() {
           </div>
         </div>
       </section>
+
+      {/* TESTIMONIALS */}
+      <Testimonials />
 
       {/* BLOG PREVIEW */}
       <section className="px-6 md:px-12 lg:px-24 py-20" data-testid="blog-preview-section">

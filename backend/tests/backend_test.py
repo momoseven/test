@@ -168,14 +168,6 @@ def test_appointment_create_and_double_book(session):
     assert r2.status_code == 409
 
 
-def test_list_appointments(session):
-    r = session.get(f"{API}/appointments")
-    assert r.status_code == 200
-    arr = r.json()
-    assert isinstance(arr, list)
-    assert any(a.get("full_name") == "TEST Booking" for a in arr)
-
-
 # Contact
 def test_contact(session):
     payload = {"name": "TEST Contact", "email": "test@example.com", "message": "TEST message"}

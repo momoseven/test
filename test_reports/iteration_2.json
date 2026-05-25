@@ -1,0 +1,48 @@
+{
+  "summary": "Iteration 2 — Admin features end-to-end. Backend: 34/35 pytest passed (all 23 new admin tests in /app/backend/tests/test_admin.py + 11/12 legacy). The single backend failure is residual seeded data from iteration 1 (slot already booked) — NOT a regression. Frontend: 10/10 admin flow + 6/6 public site checks passed (setup→login→dashboard tabs→testimonial create→schedule save→logout, plus public testimonials carousel + newsletter signup). Newsletter UI confirmed working with toast 'Merci ! À très vite dans votre boîte mail.' and POST 200 to /api/newsletter/subscribe.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/appointments (test_appointment_create_and_double_book)", "issue": "Failing because the date 2026-06-15 11:00 slot was reserved by previous iteration's test run; current run gets 409 'Ce créneau vient d'être réservé'. Not a bug — test data persistence between runs. Recommend either cleanup TEST_ prefixed appointments before run, or randomise date in test."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "AdminTestimonials modal — rating <select>", "issues": ["React hydration warning in console: '<span> cannot be a child of <option>'. Caused by Emergent's editor instrumentation injecting <span> wrappers inside dynamic <option> children. Functional impact is none (form works), but the warning is noisy in console. Suggest writing options without dynamic expressions, or hardcoding the 5 options."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_admin.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "(Optional) Pre-clean TEST_ appointments to avoid stale-state failure in test_appointment_create_and_double_book.",
+    "(Optional) Refactor AdminTestimonials rating <select> options to avoid React hydration warning about <span> inside <option> (replace dynamic .map with static <option> tags).",
+    "Consider exposing a 'reset admin' / 'change password' endpoint — current setup is single-use and requires Mongo CLI access to redo."
+  ],
+  "critical_code_review_comments": [
+    "server.py: JWT_SECRET defaults to 'change-me' if env missing — backend/.env already sets it, so OK in this env. Consider raising at startup if missing in prod.",
+    "Schedule PUT /api/admin/schedule writes the unique document by id='schedule' — correct, idempotent.",
+    "Auth uses bcrypt hash + JWT HS256, 7-day expiry, Bearer scheme via Authorization header (no cookies). Token persisted in localStorage — vulnerable to XSS in theory; httpOnly cookie would be safer if any user-content rendering is later added.",
+    "GET /api/admin/setup-status leaks whether an admin exists — acceptable for self-hosted single-admin product.",
+    "Appointment double-book check is read-then-write (race-condition-prone). Acceptable for low-traffic cabinet, but a unique index on (appointment_date, time_slot) where status != 'cancelled' would harden it.",
+    "Pydantic V2 + EmailStr + ConfigDict(extra='ignore') used consistently. _id is excluded from all reads (projection={'_id': 0}). No ObjectId leakage.",
+    "Frontend api.js axios interceptor adds Bearer header from localStorage and handles 401 redirect — clean.",
+    "All admin pages have rich data-testid coverage — excellent."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_admin.py (NEW — 23 tests for admin auth + CRUD + schedule + newsletter + stats)",
+    "/app/backend/tests/backend_test.py (removed obsolete test_list_appointments calling deprecated GET /api/appointments)",
+    "/app/memory/test_credentials.md (recorded test admin credentials)"
+  ],
+  "success_rate": {"backend": "97% (34/35 — 1 stale-data failure, not a regression)", "frontend": "100% (16/16 checks)"},
+  "test_credentials": "Admin: testadmin@cabinet.fr / TestAdmin2026! (name: Aurélie Admin). Stored in /app/memory/test_credentials.md. To re-run setup tests: db.admins.delete_many({}) in test_database.",
+  "seed_data_creation": "Created admin via UI setup; restored default schedule after testing. TEST_uifresh2@example.com + TEST_uisub@example.com newsletter entries left in DB. Three appointments persist from prior iterations.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Admin already exists (testadmin@cabinet.fr / TestAdmin2026!). /admin/login now loads the login page directly (no redirect to setup). To re-test setup flow, delete from db.admins first. Tab keys in AdminDashboard are: appointments, testimonials, schedule, newsletter (NOT 'rdv'). All admin features verified working end-to-end. Schedule has been restored to defaults (Mon–Fri 09:00–17:00 with standard slots, no holidays).",
+  "rca_of_the_issue": "test_appointment_create_and_double_book failure: the appointment for 2026-06-15 11:00 was created in iteration 1's run and the document persists across reruns. Fix in test: either randomise the booking date (e.g. timedelta days = random within next 90 weekdays) or DELETE any pre-existing record at that slot before posting."
+}
