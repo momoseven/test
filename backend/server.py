@@ -676,7 +676,7 @@ async def auth_change_password(payload: ChangePasswordInput, current=Depends(get
         raise HTTPException(status_code=400, detail="Mot de passe : 8 caractères minimum")
     user = await db.admins.find_one({"id": current["id"]})
     if not user or not verify_password(payload.current_password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Mot de passe actuel incorrect")
+        raise HTTPException(status_code=400, detail="Mot de passe actuel incorrect")
     await db.admins.update_one(
         {"id": current["id"]},
         {"$set": {"password_hash": hash_password(payload.new_password)}},

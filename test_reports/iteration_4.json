@@ -1,0 +1,36 @@
+{
+  "summary": "Iteration 4 retest of the AdminAccount wrong-current-password bug fix. Verified backend now returns 400 (not 401) for wrong current_password on /api/auth/change-password, the bearer token survives the wrong-password attempt, and the full UI flow works: user stays on /admin, sees the French error toast, then a correct submission succeeds, the password is persisted (re-login works), and the form clears. Bug FIXED.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter4_change_password.py",
+    "/app/test_reports/pytest/iter4_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "/auth/change-password correctly uses 400 for business validation (wrong current_password) — clean separation from 401 auth errors, so the global axios 401 interceptor in /app/frontend/src/lib/api.js no longer wipes the session on a typo.",
+    "Minor: same 400 + identical error string is used for both 'wrong current password' and 'new password too short'. Acceptable, but a distinct message for the length case would aid UX clarity."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter4_change_password.py (new)",
+    "/app/memory/test_credentials.md (password restored to FinalUiPwd2026! after test)"
+  ],
+  "success_rate": {"backend": "100% (3/3)", "frontend": "100% (all UI assertions passed)"},
+  "test_credentials": "admin@test.fr / FinalUiPwd2026! (restored to canonical value after the UI flow exercised UiIter4New2026! and reverted it).",
+  "seed_data_creation": "None. Existing admin reused.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Bug from iteration 3 (HIGH: wrong-password on /auth/change-password logged user out) is fully fixed and retested in both backend and UI. Admin password is admin@test.fr / FinalUiPwd2026!. Test file /app/backend/tests/test_iter4_change_password.py also restores the password after the happy-path change, so it can be re-run safely.",
+  "rca of the issue": {
+    "root_cause": "Previously /auth/change-password raised HTTPException(status_code=401) when verify_password() failed on current_password. The frontend axios response interceptor treats any 401 as session expiry → clears admin_token and redirects to /admin/login, so a single typo logged the admin out.",
+    "fix": "/app/backend/server.py:679 now raises HTTPException(status_code=400, detail='Mot de passe actuel incorrect'). 401 is reserved for actual session/auth-failure (missing/invalid bearer token). The axios 401 interceptor is no longer triggered.",
+    "verification": "(1) pytest: wrong current_password → 400 with French detail; same token still works on /auth/me (200). (2) UI: wrong pwd → red toast 'Mot de passe actuel incorrect', URL stays /admin, localStorage.admin_token unchanged. (3) UI: correct pwd → green toast, form cleared, logout + re-login with the new password succeeds."
+  }
+}
