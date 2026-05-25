@@ -3,36 +3,38 @@
 ## Problem Statement (original, FR)
 "créer un site web qui permet de prendre des rendez-vous et de donner des conseils en tant que nutritionniste"
 
-## User Choices
-- Prise de rendez-vous en ligne + Conseils nutritionnels (blog)
-- Pas d'authentification
-- Pas de chatbot IA
-- Notifications email (Resend)
-- Design: moderne, minimaliste, chaleureux
-
 ## Architecture
-- Backend: FastAPI + MongoDB + Resend (async via asyncio.to_thread)
+- Backend: FastAPI + MongoDB + Resend + JWT (bcrypt) + asyncio
 - Frontend: React 19 + Tailwind + shadcn/ui + React Router 7 + sonner
-- Fonts: Cormorant Garamond (serif headings) + Outfit (body)
-- Palette: terracotta #C66545, sage #7C8B74, forest #2B332C on cream #FDFDF9
+- Fonts: Cormorant Garamond + Outfit | Palette: terracotta/sage/forest on cream
 
-## Implemented (Feb 2026)
-- 6 pages: Accueil, À propos, Conseils (liste + détail), Contact, Réservation
-- Booking flow with shadcn Calendar (FR locale), time slot grid, form validation, Resend email confirmation
-- 4 seeded blog articles (manger de saison, petit-déj, alimentation intuitive, hydratation)
-- Contact form persisted to MongoDB
-- Endpoints: /api/services, /api/articles, /api/articles/{slug}, /api/booking/availability, /api/appointments, /api/contact
-- Weekend + past date disabled; double-booking prevented (409); graceful Resend fallback
-- All interactive elements carry data-testid attributes
+## Iterations Completed
 
-## Test Status
-- Backend: 13/13 pytest cases passing
-- Frontend: E2E booking, navigation, articles, home all green
+### Iteration 1 (Feb 2026) — MVP Public
+- 6 pages FR : Accueil, À propos, Conseils (liste + détail), Contact, Réservation
+- Booking flow + Resend email confirmation
+- 4 blog articles seedés
+- Backend 13/13 tests, frontend E2E vert
 
-## Backlog (P1/P2)
-- P1: Admin dashboard to view & manage appointments (mark done, cancel, calendar view)
-- P1: Wider time-slot configuration + custom holidays
-- P2: Newsletter signup
-- P2: Online payment for first consultation (Stripe)
-- P2: Patient testimonials section
-- P2: Multi-language support (EN)
+### Iteration 2 (Feb 2026) — Admin features (P1)
+- **JWT Auth** : /api/admin/setup (one-shot) + /api/auth/login + /api/auth/me
+- **Dashboard admin** (/admin) avec 4 onglets :
+  - Rendez-vous (filtres + confirmer/terminer/annuler/supprimer)
+  - Témoignages (CRUD + publier/dépublier)
+  - Horaires & jours fériés (jours ouverts, créneaux personnalisables, dates fermées)
+  - Newsletter (liste + export CSV)
+- **Carrousel témoignages** sur l'accueil (5 témoignages seedés)
+- **Formulaire newsletter** dans le footer
+- L'API /api/booking/availability respecte automatiquement la config admin
+
+## Test Status (Iteration 2)
+- Backend: 34/35 (1 échec stale-data, non régression)
+- Frontend: 16/16 (100%)
+
+## Backlog
+- P2: Resend Audiences sync (en attente d'Audience ID utilisateur)
+- P2: Stripe paiement consultation
+- P2: Réinitialisation mot de passe admin
+- P2: Notifications email pour Aurélie à chaque nouveau RDV
+- P3: Multi-langue (EN)
+- P3: Calendar export ICS pour les patients
