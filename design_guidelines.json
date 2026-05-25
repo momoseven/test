@@ -1,0 +1,88 @@
+{
+  "theme": "Light",
+  "archetype": "Organic & Earthy",
+  "typography": {
+    "heading_font": "Cormorant Garamond",
+    "body_font": "Outfit",
+    "notes": "Headings MUST use Cormorant Garamond for a warm, human, and editorial aesthetic. Use tight letter spacing (tracking-tight) for large headers. Body text MUST use Outfit for clean, geometric but approachable readability. Avoid 'Inter' or default sans-serifs completely."
+  },
+  "colors": {
+    "css_variables": {
+      "--background": "60 30% 98%",
+      "--foreground": "135 9% 18%",
+      "--card": "60 20% 100%",
+      "--card-foreground": "135 9% 18%",
+      "--primary": "15 54% 52%",
+      "--primary-foreground": "0 0% 100%",
+      "--secondary": "100 9% 50%",
+      "--secondary-foreground": "0 0% 100%",
+      "--muted": "60 23% 95%",
+      "--muted-foreground": "135 5% 40%",
+      "--accent": "60 23% 95%",
+      "--accent-foreground": "135 9% 18%",
+      "--border": "60 15% 90%",
+      "--ring": "15 54% 52%"
+    },
+    "palette": {
+      "background": "#FDFDF9",
+      "surface": "#FFFFFF",
+      "surface_alt": "#F5F5ED",
+      "primary": "#C66545",
+      "primary_hover": "#A85235",
+      "secondary": "#7C8B74",
+      "text_primary": "#2B332C",
+      "text_secondary": "#5C665D",
+      "border": "#E8E8E0"
+    }
+  },
+  "spacing_and_layout": {
+    "container_padding": "px-6 md:px-12 lg:px-24",
+    "section_spacing": "py-20 md:py-32",
+    "border_radius": "Use rounded-2xl to rounded-3xl heavily on cards and images to create organic, non-boxy shapes.",
+    "bento_grid": "Use asymmetrical bento layouts for the blog and services section. Avoid perfectly equal grids."
+  },
+  "motion": {
+    "hover_states": "Interactive elements should have soft transform/scale changes. Image cards should lift up softly (-translate-y-1) and shadow deepens.",
+    "scroll_reveal": "Use framer-motion for gentle fade-up animations on section entries. No aggressive motion. Keep transitions smooth and organic."
+  },
+  "components": {
+    "navigation": "Crystal glass effect (backdrop-blur-xl bg-[#FDFDF9]/80). Sticky top. Pill shaped primary CTA for 'Prendre Rendez-vous'.",
+    "hero": "Asymmetrical layout. Large serif typography overlapping an image or a soft background block. Avoid the typical 50/50 split if possible; make the image organically shape into the text space.",
+    "booking_system": "Use shadcn/ui Calendar and Form. Customize calendar selection color to primary (#C66545). Form should include inputs: Date, Time slot, Consultation Type, Name, Email, Phone, Message.",
+    "blog_cards": "Image top, text bottom. Subtle borders (border-[#E8E8E0]) and generous padding inside the card. Use rounded-3xl.",
+    "buttons": "rounded-full for primary actions, robust px-8 py-4 padding for a tactile feel."
+  },
+  "images": {
+    "hero_background": {
+      "url": "https://images.pexels.com/photos/5337519/pexels-photo-5337519.jpeg",
+      "description": "Top view colorful vegetarian bowl with refreshing green juice. Perfect for an organic food background."
+    },
+    "about_portrait": {
+      "url": "https://images.pexels.com/photos/37722825/pexels-photo-37722825.jpeg",
+      "description": "Smiling woman in casual attire holding an apple indoors. Represents the warm, friendly nutritionist."
+    },
+    "blog_1": {
+      "url": "https://images.unsplash.com/photo-1540420773420-3366772f4999?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTJ8MHwxfHNlYXJjaHwzfHxmcmVzaCUyMGhlYWx0aHklMjBmb29kJTIwdmlicmFudCUyMGluZ3JlZGllbnRzfGVufDB8fHx8MTc3OTY2NzQ3NXww&ixlib=rb-4.1.0&q=85",
+      "description": "Close-up photo of a vibrant vegetable salad."
+    },
+    "blog_2": {
+      "url": "https://images.pexels.com/photos/34618707/pexels-photo-34618707.jpeg",
+      "description": "Vibrant and fresh vegetable wraps."
+    },
+    "blog_3": {
+      "url": "https://images.unsplash.com/photo-1620706857370-e1b9770e8bb1?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTJ8MHwxfHNlYXJjaHwyfHxmcmVzaCUyMGhlYWx0aHklMjBmb29kJTIwdmlicmFudCUyMGluZ3JlZGllbnRzfGVufDB8fHx8MTc3OTY2NzQ3NXww&ixlib=rb-4.1.0&q=85",
+      "description": "Green and red fruit with green leaves."
+    }
+  },
+  "instructions_to_main_agent": [
+    "Build the UI using React/Tailwind CSS (.js files, NOT .tsx) using the provided color variables and typography.",
+    "Add Google Fonts links for 'Cormorant Garamond' and 'Outfit' to index.html and configure Tailwind to use them.",
+    "Use 'lucide-react' for icons.",
+    "All interactive and key informational elements MUST include a 'data-testid' attribute (e.g., data-testid='booking-submit-button').",
+    "Language for the website content MUST be French.",
+    "Implement the booking calendar using shadcn/ui 'Calendar' primitive, styled to fit the warm, earthy theme.",
+    "For the email notification requirement, implement a mock API route mimicking Resend functionality.",
+    "Never use generic standard gray or blue borders. Use the provided var(--border) or var(--secondary).",
+    "Ensure layout is highly responsive. Utilize organic rounded borders heavily to avoid a stiff corporate look."
+  ]
+}
