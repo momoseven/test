@@ -68,7 +68,8 @@ export default function AdminDashboard() {
 
       {/* Stats strip */}
       {stats && (
-        <div className="px-6 md:px-12 lg:px-16 py-6 grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 border-b border-[#E8E8E0] bg-[#F5F5ED]">
+        <div className="px-6 md:px-12 lg:px-16 py-6 grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 border-b border-[#E8E8E0] bg-[#F5F5ED]">
+          <Stat label="RDV demain" value={stats.appointments_tomorrow} highlight />
           <Stat label="RDV à venir" value={stats.appointments_upcoming} />
           <Stat label="RDV terminés" value={stats.appointments_done} />
           <Stat label="RDV total" value={stats.appointments_total} />
@@ -109,11 +110,11 @@ export default function AdminDashboard() {
   );
 }
 
-function Stat({ label, value }) {
+function Stat({ label, value, highlight }) {
   return (
-    <div className="rounded-2xl bg-white border border-[#E8E8E0] px-4 py-3">
-      <p className="text-[11px] uppercase tracking-[0.18em] text-[#7C8B74]">{label}</p>
-      <p className="mt-1 font-serif text-3xl text-[#2B332C]">{value}</p>
+    <div className={`rounded-2xl px-4 py-3 ${highlight ? "bg-[#FDF1EC] border border-[#C66545]/30" : "bg-white border border-[#E8E8E0]"}`}>
+      <p className={`text-[11px] uppercase tracking-[0.18em] ${highlight ? "text-[#C66545]" : "text-[#7C8B74]"}`}>{label}</p>
+      <p className={`mt-1 font-serif text-3xl ${highlight ? "text-[#C66545]" : "text-[#2B332C]"}`}>{value}</p>
     </div>
   );
 }

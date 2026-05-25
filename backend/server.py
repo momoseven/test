@@ -79,6 +79,7 @@ class Appointment(BaseModel):
     message: Optional[str] = ""
     status: str = "confirmed"  # confirmed | cancelled | done
     email_sent: bool = False
+    reminder_sent: bool = False
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
@@ -511,6 +512,111 @@ async def send_password_reset_email(email: str, reset_url: str) -> bool:
         return False
 
 
+def build_reminder_email(appointment: dict) -> str:
+    service_info = SERVICES.get(appointment.get("service", ""), {})
+    return f"""
+    <!doctype html>
+    <html><body style="margin:0;padding:0;background:#FDFDF9;font-family:Arial,sans-serif;color:#2B332C;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FDFDF9;padding:40px 0;">
+        <tr><td align="center">
+          <table role="presentation" width="560" cellpadding="0" cellspacing="0"
+            style="background:#FFFFFF;border:1px solid #E8E8E0;border-radius:18px;overflow:hidden;">
+            <tr>
+              <td style="background:#7C8B74;padding:30px 40px;color:#FFFFFF;">
+                <p style="margin:0;font-size:12px;letter-spacing:2px;text-transform:uppercase;opacity:0.85;">Rappel · Cabinet Aurélie Moreau</p>
+                <h1 style="margin:6px 0 0;font-family:Georgia,serif;font-weight:400;font-size:26px;">À demain !</h1>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:30px 40px;">
+                <p style="margin:0 0 16px;font-size:16px;">Bonjour {appointment.get('full_name','')},</p>
+                <p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#5C665D;">
+                  Un petit rappel amical : votre rendez-vous est prévu <strong>demain</strong>.
+                </p>
+                <table cellpadding="0" cellspacing="0" width="100%"
+                  style="background:#F5F5ED;border-radius:14px;padding:18px;">
+                  <tr><td style="padding:5px 10px;color:#5C665D;font-size:13px;">Date</td>
+                      <td style="padding:5px 10px;font-size:15px;"><strong>{appointment.get('appointment_date','')}</strong></td></tr>
+                  <tr><td style="padding:5px 10px;color:#5C665D;font-size:13px;">Heure</td>
+                      <td style="padding:5px 10px;font-size:15px;"><strong>{appointment.get('time_slot','')}</strong></td></tr>
+                  <tr><td style="padding:5px 10px;color:#5C665D;font-size:13px;">Prestation</td>
+                      <td style="padding:5px 10px;font-size:15px;">{appointment.get('service_label','')} ({service_info.get('duration','—')})</td></tr>
+                  <tr><td style="padding:5px 10px;color:#5C665D;font-size:13px;">Adresse</td>
+                      <td style="padding:5px 10px;font-size:15px;">12 rue des Tilleuls, 75011 Paris</td></tr>
+                </table>
+                <p style="margin:22px 0 0;font-size:14px;line-height:1.6;color:#5C665D;">
+                  En cas d'imprévu, prévenez-moi dès que possible au <strong>01 23 45 67 89</strong>.
+                  À demain,<br/><em>Aurélie Moreau</em>
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td style="background:#F5F5ED;padding:16px 40px;color:#7C8B74;font-size:12px;">
+                Vous recevez ce rappel automatique car vous avez réservé une consultation au cabinet.
+              </td>
+            </tr>
+          </table>
+        </td></tr>
+      </table>
+    </body></html>
+    """
+
+
+async def send_reminder_email(appointment: dict) -> bool:
+    if not RESEND_API_KEY:
+        return False
+    params = {
+        "from": f"Aurélie Moreau <{SENDER_EMAIL}>",
+        "to": [appointment["email"]],
+        "subject": f"Rappel · votre rendez-vous demain à {appointment['time_slot']}",
+        "html": build_reminder_email(appointment),
+    }
+    try:
+        await asyncio.to_thread(resend.Emails.send, params)
+        return True
+    except Exception as e:
+        logging.error(f"Reminder email failed: {e}")
+        return False
+
+
+async def process_reminders() -> dict:
+    """Find confirmed appointments scheduled for tomorrow and send reminders."""
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    cursor = db.appointments.find({
+        "appointment_date": tomorrow,
+        "status": "confirmed",
+        "reminder_sent": {"$ne": True},
+    }, {"_id": 0})
+    sent = 0
+    failed = 0
+    checked = 0
+    async for appt in cursor:
+        checked += 1
+        ok = await send_reminder_email(appt)
+        if ok:
+            sent += 1
+            await db.appointments.update_one(
+                {"id": appt["id"]},
+                {"$set": {"reminder_sent": True, "reminder_sent_at": datetime.now(timezone.utc).isoformat()}},
+            )
+        else:
+            failed += 1
+    logging.info(f"Reminder run: checked={checked}, sent={sent}, failed={failed}, target_date={tomorrow}")
+    return {"date": tomorrow, "checked": checked, "sent": sent, "failed": failed}
+
+
+async def reminder_scheduler():
+    """Background worker — runs once per hour."""
+    # Wait 30s after startup before first run
+    await asyncio.sleep(30)
+    while True:
+        try:
+            await process_reminders()
+        except Exception as e:
+            logging.error(f"Reminder scheduler error: {e}")
+        await asyncio.sleep(3600)  # 1 hour
+
+
 # ------------------- Public routes -------------------
 @api_router.get("/")
 async def root():
@@ -841,6 +947,7 @@ async def admin_delete_subscriber(sid: str, current=Depends(get_current_admin)):
 @api_router.get("/admin/stats")
 async def admin_stats(current=Depends(get_current_admin)):
     today_iso = date.today().isoformat()
+    tomorrow_iso = (date.today() + timedelta(days=1)).isoformat()
     return {
         "appointments_total": await db.appointments.count_documents({}),
         "appointments_upcoming": await db.appointments.count_documents({
@@ -848,10 +955,20 @@ async def admin_stats(current=Depends(get_current_admin)):
             "status": {"$ne": "cancelled"},
         }),
         "appointments_done": await db.appointments.count_documents({"status": "done"}),
+        "appointments_tomorrow": await db.appointments.count_documents({
+            "appointment_date": tomorrow_iso,
+            "status": "confirmed",
+        }),
         "testimonials": await db.testimonials.count_documents({}),
         "subscribers": await db.newsletter_subscribers.count_documents({}),
         "messages": await db.contact_messages.count_documents({}),
     }
+
+
+@api_router.post("/admin/reminders/run")
+async def admin_run_reminders(current=Depends(get_current_admin)):
+    """Manually trigger the 24h reminder job."""
+    return await process_reminders()
 
 
 # ------------------- Mount -------------------
@@ -875,6 +992,7 @@ logger = logging.getLogger(__name__)
 @app.on_event("startup")
 async def on_startup():
     await seed_data()
+    asyncio.create_task(reminder_scheduler())
 
 
 @app.on_event("shutdown")

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
-import { CheckCircle2, Trash2, XCircle, Clock as ClockIcon, Mail, Phone, Loader2 } from "lucide-react";
+import { CheckCircle2, Trash2, XCircle, Clock as ClockIcon, Mail, Phone, Loader2, BellRing } from "lucide-react";
 
 const STATUS_STYLE = {
   confirmed: "bg-[#FDF1EC] text-[#C66545] border-[#C66545]/30",
@@ -18,12 +18,31 @@ const STATUS_LABEL = {
 export default function AdminAppointments() {
   const [items, setItems] = useState(null);
   const [filter, setFilter] = useState("all");
+  const [runningReminders, setRunningReminders] = useState(false);
 
   const load = () => {
     api.get("/admin/appointments").then((r) => setItems(r.data));
   };
 
   useEffect(() => { load(); }, []);
+
+  const runReminders = async () => {
+    setRunningReminders(true);
+    try {
+      const res = await api.post("/admin/reminders/run");
+      const { sent, failed, checked, date } = res.data;
+      if (checked === 0) {
+        toast.info(`Aucun RDV programmé pour demain (${date}).`);
+      } else {
+        toast.success(`Rappels envoyés : ${sent} / ${checked} (${failed} échec${failed > 1 ? "s" : ""})`);
+      }
+      load();
+    } catch {
+      toast.error("Erreur lors de l'envoi des rappels");
+    } finally {
+      setRunningReminders(false);
+    }
+  };
 
   const updateStatus = async (id, status) => {
     try {
@@ -56,8 +75,18 @@ export default function AdminAppointments() {
         <div>
           <p className="text-xs tracking-[0.22em] uppercase text-[#7C8B74]">Gestion</p>
           <h1 className="mt-2 font-serif text-3xl md:text-4xl">Rendez-vous</h1>
+          <p className="mt-2 text-sm text-[#7C8B74]">Les rappels J-1 sont envoyés automatiquement chaque heure.</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 items-center">
+          <button
+            onClick={runReminders}
+            disabled={runningReminders}
+            data-testid="run-reminders"
+            className="inline-flex items-center gap-2 rounded-full bg-[#7C8B74] hover:bg-[#6A7763] text-white px-5 py-2.5 text-sm transition-all disabled:opacity-60"
+          >
+            {runningReminders ? <Loader2 className="animate-spin" size={14} /> : <BellRing size={14} />}
+            Envoyer les rappels J-1
+          </button>
           {["all", "confirmed", "done", "cancelled"].map((s) => (
             <button
               key={s}
@@ -110,6 +139,11 @@ export default function AdminAppointments() {
                     <span className={`inline-block rounded-full border px-3 py-1 text-xs ${STATUS_STYLE[a.status] || ""}`}>
                       {STATUS_LABEL[a.status] || a.status}
                     </span>
+                    {a.reminder_sent && (
+                      <span title="Rappel J-1 envoyé" className="ml-1 inline-flex items-center gap-1 rounded-full bg-[#EEF2EC] text-[#4F6451] px-2 py-0.5 text-[10px]">
+                        <BellRing size={9} /> rappelé
+                      </span>
+                    )}
                   </td>
                   <td className="px-5 py-4 text-right whitespace-nowrap space-x-1">
                     {a.status !== "done" && (
