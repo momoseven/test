@@ -1,0 +1,75 @@
+# =========================================================
+#  Cabinet Aurélie Moreau — docker-compose for self-hosting
+# =========================================================
+#  Usage:
+#     1. Copier .env.example -> .env et remplir les variables
+#     2. docker compose up -d --build
+#     3. Site accessible sur http://localhost
+#     4. Admin :  http://localhost/admin/setup  (premier lancement)
+#
+#  Pour la production avec un vrai nom de domaine :
+#     - Mettre PUBLIC_URL=https://votredomaine.com dans .env
+#     - Ajouter un reverse-proxy SSL (Caddy, Traefik, ou Nginx + certbot) devant le port 80
+# =========================================================
+
+services:
+
+  mongo:
+    image: mongo:7
+    container_name: aurelie-mongo
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+    # Ne pas exposer Mongo sur l'host en prod ; le réseau interne suffit.
+    # ports:
+    #   - "27017:27017"
+    networks:
+      - aurelie-net
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.runCommand({ ping: 1 })", "--quiet"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+    container_name: aurelie-backend
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      MONGO_URL: "mongodb://mongo:27017"
+      DB_NAME: "${DB_NAME:-aurelie_nutrition}"
+      CORS_ORIGINS: "${PUBLIC_URL:-http://localhost}"
+      FRONTEND_URL: "${PUBLIC_URL:-http://localhost}"
+      JWT_SECRET: "${JWT_SECRET}"
+      RESEND_API_KEY: "${RESEND_API_KEY}"
+      SENDER_EMAIL: "${SENDER_EMAIL:-onboarding@resend.dev}"
+    networks:
+      - aurelie-net
+    # Pas besoin d'exposer 8001 à l'extérieur : nginx du frontend reverse-proxy /api
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # IMPORTANT : URL publique utilisée par le navigateur pour atteindre /api.
+        # Laisser http://localhost en dev local ; mettre https://votredomaine.com en prod.
+        REACT_APP_BACKEND_URL: "${PUBLIC_URL:-http://localhost}"
+    container_name: aurelie-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+    networks:
+      - aurelie-net
+
+networks:
+  aurelie-net:
+    driver: bridge
+
+volumes:
+  mongo_data:
