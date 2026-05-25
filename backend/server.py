@@ -146,6 +146,20 @@ class LoginInput(BaseModel):
     password: str
 
 
+class ChangePasswordInput(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class ForgotPasswordInput(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordInput(BaseModel):
+    token: str
+    new_password: str
+
+
 class AdminPublic(BaseModel):
     id: str
     email: EmailStr
@@ -311,6 +325,7 @@ async def seed_data():
         upsert=True,
     )
     await db.admins.create_index("email", unique=True)
+    await db.password_reset_tokens.create_index("token", unique=True)
 
 
 # ------------------- Email -------------------
@@ -378,6 +393,121 @@ async def send_confirmation_email(appointment: Appointment) -> bool:
         return True
     except Exception as e:
         logging.error(f"Email send failed: {e}")
+        return False
+
+
+def build_admin_notification_email(appointment: Appointment) -> str:
+    service_info = SERVICES.get(appointment.service, {})
+    dashboard_url = f"{os.environ.get('FRONTEND_URL', '')}/admin"
+    msg_block = f"<p style=\"margin:14px 0 0;font-size:14px;color:#5C665D;\"><strong>Message :</strong><br/>{appointment.message}</p>" if appointment.message else ""
+    return f"""
+    <!doctype html>
+    <html><body style="margin:0;padding:0;background:#FDFDF9;font-family:Arial,sans-serif;color:#2B332C;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FDFDF9;padding:40px 0;">
+        <tr><td align="center">
+          <table role="presentation" width="560" cellpadding="0" cellspacing="0"
+            style="background:#FFFFFF;border:1px solid #E8E8E0;border-radius:18px;overflow:hidden;">
+            <tr>
+              <td style="background:#2B332C;padding:28px 36px;color:#FFFFFF;">
+                <p style="margin:0;font-size:12px;letter-spacing:2px;text-transform:uppercase;opacity:0.7;">Nouveau rendez-vous</p>
+                <h1 style="margin:6px 0 0;font-family:Georgia,serif;font-weight:400;font-size:24px;">{appointment.full_name}</h1>
+                <p style="margin:4px 0 0;font-size:14px;color:#E8C8B5;">{appointment.appointment_date} · {appointment.time_slot}</p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:28px 36px;">
+                <table cellpadding="0" cellspacing="0" width="100%" style="background:#F5F5ED;border-radius:12px;padding:16px;">
+                  <tr><td style="padding:5px 10px;color:#5C665D;font-size:13px;">Prestation</td>
+                      <td style="padding:5px 10px;font-size:14px;"><strong>{appointment.service_label}</strong> ({service_info.get('duration','—')})</td></tr>
+                  <tr><td style="padding:5px 10px;color:#5C665D;font-size:13px;">Email</td>
+                      <td style="padding:5px 10px;font-size:14px;"><a href="mailto:{appointment.email}" style="color:#C66545;">{appointment.email}</a></td></tr>
+                  <tr><td style="padding:5px 10px;color:#5C665D;font-size:13px;">Téléphone</td>
+                      <td style="padding:5px 10px;font-size:14px;"><a href="tel:{appointment.phone}" style="color:#C66545;">{appointment.phone}</a></td></tr>
+                </table>
+                {msg_block}
+                <table cellpadding="0" cellspacing="0" style="margin-top:24px;">
+                  <tr><td style="border-radius:999px;background:#C66545;">
+                    <a href="{dashboard_url}" style="display:inline-block;padding:12px 24px;color:#fff;text-decoration:none;font-size:14px;">Ouvrir le dashboard</a>
+                  </td></tr>
+                </table>
+                <p style="margin:24px 0 0;font-size:12px;color:#7C8B74;">Vous recevez ce mail parce que vous êtes l'administrateur du cabinet.</p>
+              </td>
+            </tr>
+          </table>
+        </td></tr>
+      </table>
+    </body></html>
+    """
+
+
+async def send_admin_notification(appointment: Appointment) -> bool:
+    if not RESEND_API_KEY:
+        return False
+    admin = await db.admins.find_one({}, {"_id": 0, "email": 1})
+    if not admin or not admin.get("email"):
+        return False
+    params = {
+        "from": f"Réservations <{SENDER_EMAIL}>",
+        "to": [admin["email"]],
+        "subject": f"Nouveau RDV · {appointment.full_name} · {appointment.appointment_date} {appointment.time_slot}",
+        "html": build_admin_notification_email(appointment),
+    }
+    try:
+        await asyncio.to_thread(resend.Emails.send, params)
+        return True
+    except Exception as e:
+        logging.error(f"Admin notif failed: {e}")
+        return False
+
+
+def build_password_reset_email(reset_url: str) -> str:
+    return f"""
+    <!doctype html>
+    <html><body style="margin:0;padding:0;background:#FDFDF9;font-family:Arial,sans-serif;color:#2B332C;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FDFDF9;padding:40px 0;">
+        <tr><td align="center">
+          <table role="presentation" width="520" cellpadding="0" cellspacing="0"
+            style="background:#FFFFFF;border:1px solid #E8E8E0;border-radius:18px;overflow:hidden;">
+            <tr><td style="padding:32px 36px;">
+              <p style="margin:0;font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#7C8B74;">Cabinet Aurélie Moreau</p>
+              <h1 style="margin:8px 0 16px;font-family:Georgia,serif;font-weight:400;font-size:26px;">Réinitialisation du mot de passe</h1>
+              <p style="margin:0 0 18px;font-size:15px;line-height:1.6;color:#5C665D;">
+                Vous avez demandé à réinitialiser votre mot de passe administrateur. Ce lien est valable 1&nbsp;heure.
+              </p>
+              <table cellpadding="0" cellspacing="0">
+                <tr><td style="border-radius:999px;background:#C66545;">
+                  <a href="{reset_url}" style="display:inline-block;padding:13px 28px;color:#fff;text-decoration:none;font-size:14px;">Choisir un nouveau mot de passe</a>
+                </td></tr>
+              </table>
+              <p style="margin:24px 0 0;font-size:12px;color:#7C8B74;line-height:1.6;">
+                Si le bouton ne fonctionne pas, copiez-collez ce lien :<br/>
+                <span style="word-break:break-all;color:#5C665D;">{reset_url}</span>
+              </p>
+              <p style="margin:18px 0 0;font-size:12px;color:#7C8B74;">
+                Vous n'avez pas demandé ce changement ? Ignorez simplement ce message.
+              </p>
+            </td></tr>
+          </table>
+        </td></tr>
+      </table>
+    </body></html>
+    """
+
+
+async def send_password_reset_email(email: str, reset_url: str) -> bool:
+    if not RESEND_API_KEY:
+        return False
+    params = {
+        "from": f"Cabinet Aurélie Moreau <{SENDER_EMAIL}>",
+        "to": [email],
+        "subject": "Réinitialisation de votre mot de passe administrateur",
+        "html": build_password_reset_email(reset_url),
+    }
+    try:
+        await asyncio.to_thread(resend.Emails.send, params)
+        return True
+    except Exception as e:
+        logging.error(f"Reset email failed: {e}")
         return False
 
 
@@ -468,6 +598,8 @@ async def create_appointment(payload: AppointmentCreate):
         status="confirmed",
     )
     appt.email_sent = await send_confirmation_email(appt)
+    # Fire-and-forget admin notification (don't block patient response)
+    asyncio.create_task(send_admin_notification(appt))
     await db.appointments.insert_one(appt.model_dump())
     return appt
 
@@ -536,6 +668,64 @@ async def auth_login(payload: LoginInput):
 @api_router.get("/auth/me")
 async def auth_me(current=Depends(get_current_admin)):
     return {"id": current["id"], "email": current["email"], "name": current.get("name", "Admin"), "role": "admin"}
+
+
+@api_router.post("/auth/change-password")
+async def auth_change_password(payload: ChangePasswordInput, current=Depends(get_current_admin)):
+    if len(payload.new_password) < 8:
+        raise HTTPException(status_code=400, detail="Mot de passe : 8 caractères minimum")
+    user = await db.admins.find_one({"id": current["id"]})
+    if not user or not verify_password(payload.current_password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Mot de passe actuel incorrect")
+    await db.admins.update_one(
+        {"id": current["id"]},
+        {"$set": {"password_hash": hash_password(payload.new_password)}},
+    )
+    return {"status": "ok"}
+
+
+@api_router.post("/auth/forgot-password")
+async def auth_forgot_password(payload: ForgotPasswordInput):
+    user = await db.admins.find_one({"email": payload.email.lower()})
+    # Always return success to avoid email enumeration
+    if user:
+        import secrets
+        token = secrets.token_urlsafe(32)
+        await db.password_reset_tokens.insert_one({
+            "token": token,
+            "user_id": user["id"],
+            "email": user["email"],
+            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+            "used": False,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+        frontend_url = os.environ.get("FRONTEND_URL", "")
+        reset_url = f"{frontend_url}/admin/reset-password?token={token}"
+        sent = await send_password_reset_email(user["email"], reset_url)
+        # Log to console in all cases for sandbox/dev visibility
+        logging.info(f"Password reset link for {user['email']} (sent={sent}): {reset_url}")
+    return {"status": "ok"}
+
+
+@api_router.post("/auth/reset-password")
+async def auth_reset_password(payload: ResetPasswordInput):
+    if len(payload.new_password) < 8:
+        raise HTTPException(status_code=400, detail="Mot de passe : 8 caractères minimum")
+    doc = await db.password_reset_tokens.find_one({"token": payload.token, "used": False})
+    if not doc:
+        raise HTTPException(status_code=400, detail="Lien invalide ou déjà utilisé")
+    expires = datetime.fromisoformat(doc["expires_at"])
+    if expires < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Lien expiré, recommencez la procédure")
+    await db.admins.update_one(
+        {"id": doc["user_id"]},
+        {"$set": {"password_hash": hash_password(payload.new_password)}},
+    )
+    await db.password_reset_tokens.update_one(
+        {"token": payload.token},
+        {"$set": {"used": True, "used_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    return {"status": "ok"}
 
 
 # ------------------- Admin routes -------------------

@@ -1,18 +1,20 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
-import { CalendarCheck, MessagesSquare, Clock, Mail as MailIcon, LogOut, Home as HomeIcon } from "lucide-react";
+import { CalendarCheck, MessagesSquare, Clock, Mail as MailIcon, LogOut, Home as HomeIcon, UserCircle } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
 import AdminAppointments from "@/pages/admin/AdminAppointments";
 import AdminTestimonials from "@/pages/admin/AdminTestimonials";
 import AdminSchedule from "@/pages/admin/AdminSchedule";
 import AdminNewsletter from "@/pages/admin/AdminNewsletter";
+import AdminAccount from "@/pages/admin/AdminAccount";
 
 const TABS = [
   { key: "appointments", label: "Rendez-vous", icon: CalendarCheck },
   { key: "testimonials", label: "Témoignages", icon: MessagesSquare },
   { key: "schedule", label: "Horaires & fériés", icon: Clock },
   { key: "newsletter", label: "Newsletter", icon: MailIcon },
+  { key: "account", label: "Mon compte", icon: UserCircle },
 ];
 
 export default function AdminDashboard() {
@@ -101,6 +103,7 @@ export default function AdminDashboard() {
         {tab === "testimonials" && <AdminTestimonials />}
         {tab === "schedule" && <AdminSchedule />}
         {tab === "newsletter" && <AdminNewsletter />}
+        {tab === "account" && <AdminAccount />}
       </main>
     </div>
   );

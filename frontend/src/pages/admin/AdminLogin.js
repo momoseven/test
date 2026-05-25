@@ -62,6 +62,9 @@ export default function AdminLogin() {
             className="w-full rounded-full bg-[#C66545] hover:bg-[#A85235] py-6 text-[15px]">
             {loading ? <Loader2 className="animate-spin" size={16} /> : "Se connecter"}
           </Button>
+          <Link to="/admin/forgot-password" data-testid="login-forgot-link" className="block text-center text-sm text-[#C66545] hover:underline">
+            Mot de passe oublié ?
+          </Link>
           <Link to="/" className="block text-center text-sm text-[#7C8B74] hover:text-[#C66545]">← Retour au site</Link>
         </form>
       </div>

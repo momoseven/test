@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 3 — admin notification (fire-and-forget) + change/forgot/reset password. Backend: 14/14 pytest passed in /app/backend/tests/test_iter3.py (covers non-blocking admin email, change-password 401/400/success+relogin, forgot-password idempotent w/ token row, reset-password validation+success+single-use). Frontend: All requested flows pass — forgot link → forgot-page → forgot-sent, reset-password mismatch/short/success with redirect, AdminAccount happy-path change-password (success toast + session preserved), account-section logout, relogin with new password. One real BUG found: axios 401 response interceptor force-logs-out on ANY 401 inside /admin/*, which kicks the user back to /admin/login when they enter a WRONG current password on AdminAccount — toast is never shown and the (valid) session is destroyed.",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "AdminAccount change-password (via /app/frontend/src/lib/api.js response interceptor)",
+        "issue": "Submitting a WRONG current password returns 401 from /api/auth/change-password. The global axios 401 interceptor removes admin_token from localStorage and redirects to /admin/login, so the 'Mot de passe actuel incorrect' toast NEVER renders and the user is silently logged out from a perfectly valid session. Same effect would hit any future authenticated endpoint that uses 401 for a business-validation error.",
+        "selector": "[data-testid=\"account-change-submit\"]",
+        "priority": "HIGH"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter3.py",
+    "/app/test_reports/pytest/iter3_results.xml"
+  ],
+  "action_items": [
+    "Fix the 401-logout interceptor in /app/frontend/src/lib/api.js: do NOT auto-redirect on 401 from /auth/change-password (and ideally any endpoint that is already inside an authenticated screen). Two clean options — (a) add an exclusion in api.js: `if (err.config?.url?.includes('/auth/change-password')) return Promise.reject(err);` BEFORE the logout block; or (b) change backend /auth/change-password to return 400 (business-validation) for wrong current_password and keep 401 only for missing/invalid bearer. Option (b) is more REST-correct.",
+    "(Nit) Add data-testid='admin-account-logout' to the 'Se déconnecter' button inside AdminAccount.js for cleaner selector; currently it has to be located by role+name.",
+    "(Nit) iteration_2 noted DB had 1 stale appointment; iteration_3 finds 3 stale before tests + 1 added by pytest non-block test. Consider periodic cleanup of TEST_-prefixed appointments."
+  ],
+  "critical_code_review_comments": [
+    "server.py:602 — `asyncio.create_task(send_admin_notification(appt))` correctly fires-and-forgets; appointment response is NOT blocked by Resend latency. Verified empirically (POST /api/appointments returned in < 3s even with patient email roundtrip).",
+    "server.py:687-707 /auth/forgot-password — correctly idempotent for unknown emails (no enumeration), and only inserts a token row when the admin exists. Token: secrets.token_urlsafe(32) ✓, expires_at +1h ✓, used=false ✓. Reset URL logged for sandbox visibility — good.",
+    "server.py:710-728 /auth/reset-password — validates length BEFORE token, single-use enforced via `used: False` filter then $set used=true, expiration checked. Clean.",
+    "server.py:673-684 /auth/change-password — uses Depends(get_current_admin) so bearer is mandatory; 401 returned for wrong current_password is semantically debatable (see action item). Length check ✓, bcrypt re-hash ✓.",
+    "frontend /lib/api.js:17-28 — Global 401 → wipe token + redirect is too aggressive (see HIGH bug above). Recommend narrowing to true auth failures (e.g. /me or token-required GETs), not generic business 401s.",
+    "AdminResetPassword.js — wraps two client-side validations (mismatch, length) BEFORE calling API. Good; only valid attempts hit backend.",
+    "Pre-existing iteration-2 observation still applies: AdminTestimonials <option> hydration warning."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter3.py (NEW — 14 tests for change/forgot/reset + non-blocking admin email)",
+    "/app/memory/test_credentials.md (added iter3 admin creds)"
+  ],
+  "success_rate": { "backend": "100% (14/14 new)", "frontend": "95% — all flows pass EXCEPT the wrong-current-password toast is preempted by the global 401 redirect (single high-priority UI bug)" },
+  "test_credentials": "Admin: admin@test.fr / FinalUiPwd2026! (most recent after UI change-password). See /app/memory/test_credentials.md for the full password chain.",
+  "seed_data_creation": "Created admin via API setup (admin@test.fr). Pytest created and reset password 3 times. Frontend test created and reset password 2 more times. One TEST_ appointment added (TEST Iter3 NonBlocking) on a date ~21 days out at 15:00 — visible in dashboard.",
+  "retest_needed": true,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Iteration 3 features all work backend-side. The ONLY failure was that, on wrong current password in AdminAccount, the axios 401 response interceptor in /app/frontend/src/lib/api.js auto-logs the admin out instead of letting the toast surface. After main agent fix, please re-test ONLY AdminAccount wrong-current path: expect 'Mot de passe actuel incorrect' toast AND user stays on /admin (no redirect to /admin/login). Current admin creds: admin@test.fr / FinalUiPwd2026!. Admin notification email to Aurélie cannot be delivered in Resend sandbox (only verified email accepted) — expected; appointment creation is unaffected because of asyncio.create_task.",
+  "rca_of_the_issue": "Root cause for the wrong-current-password UX bug: /app/frontend/src/lib/api.js installs a blanket axios response interceptor that treats EVERY 401 inside /admin paths as 'session expired' → wipes admin_token + redirects to /admin/login. The backend correctly returns 401 for `verify_password` mismatch on /auth/change-password (server.py L679), but in the SPA the user's bearer token is still valid — only this single business validation failed. Fix: scope the auto-logout to genuine session-expiry signals. Minimal patch: in api.js, skip the logout/redirect branch when err.config.url ends with '/auth/change-password' (or, semantically cleaner, return 400 from server.py for wrong current_password)."
+}
